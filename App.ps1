@@ -151,12 +151,12 @@ namespace TwoGisVacancyParser
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (Match m in MailtoRegex.Matches(text))
             {
-                string em = m.Groups[1].Value.Trim('.', ',', ';', ':', ' ', '"', ''');
+                string em = m.Groups[1].Value.Trim('.', ',', ';', ':', ' ', '"', '\'');
                 if (!IsGarbageEmail(em) && seen.Add(em)) list.Add(em);
             }
             foreach (Match m in EmailRegex.Matches(text))
             {
-                string em = m.Value.Trim('.', ',', ';', ':', ' ', '"', ''');
+                string em = m.Value.Trim('.', ',', ';', ':', ' ', '"', '\'');
                 if (!IsGarbageEmail(em) && seen.Add(em)) list.Add(em);
             }
             return string.Join(", ", list.ToArray());
