@@ -1741,6 +1741,8 @@ namespace TwoGisVacancyParser
         private Button btnSave;
         private Button btnClearHistory;
         private Button btnOpenBrowser;
+        private Button btnSettings;
+        private Button btnHhFindContacts;
 
         private Label lblStatus;
         private Label lblTimer;
@@ -1771,7 +1773,7 @@ namespace TwoGisVacancyParser
 
         private void BuildUi()
         {
-            this.Text = "2ГИС Вакансии — Парсер v16";
+            this.Text = "2ГИС Вакансии — Парсер v17";
             this.Size = new Size(1220, 780);
             this.MinimumSize = new Size(1000, 660);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1781,7 +1783,7 @@ namespace TwoGisVacancyParser
             Panel topBar = new Panel { Dock = DockStyle.Top, Height = 50, BackColor = Color.FromArgb(22, 101, 52) };
             Label lblBrand = new Label
             {
-                Text = "2ГИС Вакансии — Парсер v16",
+                Text = "2ГИС Вакансии — Парсер v17",
                 Left = 14,
                 Top = 12,
                 Width = 250,
@@ -1804,16 +1806,31 @@ namespace TwoGisVacancyParser
             btnOpenBrowser.FlatAppearance.BorderColor = Color.FromArgb(134, 239, 172);
             btnOpenBrowser.Click += OnOpenBrowserClicked;
 
+            btnSettings = new Button
+            {
+                Text = "Настройки / HH.ru",
+                Left = 478,
+                Top = 10,
+                Width = 155,
+                Height = 30,
+                BackColor = Color.FromArgb(15, 118, 110),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnSettings.FlatAppearance.BorderSize = 1;
+            btnSettings.FlatAppearance.BorderColor = Color.FromArgb(153, 246, 228);
+            btnSettings.Click += OnSettingsClicked;
+
             lblHistoryInfo = new Label
             {
                 Text = "",
-                Left = 490,
+                Left = 648,
                 Top = 15,
-                Width = 690,
+                Width = 540,
                 ForeColor = Color.FromArgb(220, 252, 231),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
-            topBar.Controls.AddRange(new Control[] { lblBrand, btnOpenBrowser, lblHistoryInfo });
+            topBar.Controls.AddRange(new Control[] { lblBrand, btnOpenBrowser, btnSettings, lblHistoryInfo });
 
             Panel urlPanel = new Panel { Dock = DockStyle.Top, Height = 112, BackColor = Color.FromArgb(248, 250, 252), Padding = new Padding(10, 6, 10, 6) };
             urlPanel.Controls.Add(new Label { Text = "Город:", Left = 12, Top = 13, Width = 50 });
@@ -1987,8 +2004,33 @@ namespace TwoGisVacancyParser
             resultsTabs = new TabControl { Dock = DockStyle.Fill };
             TabPage tab2Gis = new TabPage("2ГИС (с кнопкой Позвонить)");
             TabPage tabHh = new TabPage("HH.ru (отдельное окно)");
+            Panel hhTopPanel = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Color.FromArgb(248, 250, 252) };
+            btnHhFindContacts = new Button
+            {
+                Text = "Найти контакты (HH.ru)",
+                Left = 8,
+                Top = 6,
+                Width = 205,
+                Height = 28,
+                BackColor = Color.FromArgb(37, 99, 235),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnHhFindContacts.FlatAppearance.BorderSize = 0;
+            btnHhFindContacts.Click += OnHhFindContactsClicked;
+            Label lblHhHint = new Label
+            {
+                Text = "Сначала войдите в аккаунт HH.ru через «Настройки / HH.ru», затем нажмите «Найти контакты».",
+                Left = 224,
+                Top = 12,
+                Width = 760,
+                ForeColor = Color.FromArgb(71, 85, 105),
+                AutoEllipsis = true
+            };
+            hhTopPanel.Controls.AddRange(new Control[] { btnHhFindContacts, lblHhHint });
             tab2Gis.Controls.Add(grid);
             tabHh.Controls.Add(hhGrid);
+            tabHh.Controls.Add(hhTopPanel);
             resultsTabs.TabPages.Add(tab2Gis);
             resultsTabs.TabPages.Add(tabHh);
 
@@ -2025,6 +2067,182 @@ namespace TwoGisVacancyParser
                 return;
             }
             lblStatus.Text = msg;
+        }
+
+        private void OnSettingsClicked(object sender, EventArgs e)
+        {
+            using (Form dlg = new Form())
+            {
+                dlg.Text = "Настройки — Аккаунт HH.ru";
+                dlg.Size = new Size(470, 230);
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.Font = new Font("Segoe UI", 9.5f);
+
+                Label lbl = new Label
+                {
+                    Text = "Для просмотра скрытых телефонов, ФИО и email на HH.ru
+войдите в свой аккаунт в профиле браузера парсера.
+
+После входа закройте окно браузера — сессия сохранится.",
+                    Left = 18,
+                    Top = 18,
+                    Width = 420,
+                    Height = 76
+                };
+
+                Button btnLoginHh = new Button
+                {
+                    Text = "Войти в аккаунт HH.ru",
+                    Left = 18,
+                    Top = 104,
+                    Width = 205,
+                    Height = 36,
+                    BackColor = Color.FromArgb(220, 38, 38),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat
+                };
+                btnLoginHh.FlatAppearance.BorderSize = 0;
+                btnLoginHh.Click += delegate
+                {
+                    visibleProc = BrowserEngine.LaunchVisibleBrowser(txtProxy.Text, "https://hh.ru/account/login");
+                    if (visibleProc == null)
+                    {
+                        MessageBox.Show(dlg, "Не найден Chrome или Edge.", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                    Log("Открыт HH.ru для входа в аккаунт. После входа закройте браузер.");
+                };
+
+                Button btnCheckHh = new Button
+                {
+                    Text = "Открыть HH.ru",
+                    Left = 233,
+                    Top = 104,
+                    Width = 120,
+                    Height = 36
+                };
+                btnCheckHh.Click += delegate
+                {
+                    visibleProc = BrowserEngine.LaunchVisibleBrowser(txtProxy.Text, "https://hh.ru/");
+                };
+
+                Button btnClose = new Button { Text = "Закрыть", Left = 360, Top = 104, Width = 80, Height = 36 };
+                btnClose.Click += delegate { dlg.Close(); };
+
+                Label lblPath = new Label
+                {
+                    Text = "Профиль: " + BrowserEngine.ProfileDir,
+                    Left = 18,
+                    Top = 154,
+                    Width = 420,
+                    ForeColor = Color.Gray,
+                    AutoEllipsis = true
+                };
+
+                dlg.Controls.AddRange(new Control[] { lbl, btnLoginHh, btnCheckHh, btnClose, lblPath });
+                dlg.ShowDialog(this);
+            }
+        }
+
+        private void OnHhFindContactsClicked(object sender, EventArgs e)
+        {
+            List<VacancyItem> snap;
+            lock (dataLock) { snap = new List<VacancyItem>(hhItems); }
+            if (snap.Count == 0)
+            {
+                MessageBox.Show(this, "Во вкладке HH.ru пока нет вакансий.", "Пусто", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (visibleProc != null && !visibleProc.HasExited)
+            {
+                try { visibleProc.Kill(); visibleProc.WaitForExit(1500); } catch { }
+            }
+
+            btnHhFindContacts.Enabled = false;
+            btnStart.Enabled = false;
+            btnTest10.Enabled = false;
+            btnStop.Enabled = true;
+            stopRequested = false;
+
+            string proxy = txtProxy.Text.Trim();
+            bool showBr = chkShowBrowser.Checked;
+            string outPath = txtOutput.Text.Trim();
+
+            Thread t = new Thread(delegate()
+            {
+                using (BrowserEngine eng = new BrowserEngine())
+                {
+                    try
+                    {
+                        if (!eng.Start(proxy, showBr, Log))
+                        {
+                            this.Invoke((Action)(() => MessageBox.Show(this, "Не удалось запустить браузер. Закройте окно профиля.", "Ошибка", MessageBoxButtons.OK, MessageBoxIcon.Error)));
+                            return;
+                        }
+
+                        int updated = 0;
+                        for (int i = 0; i < snap.Count; i++)
+                        {
+                            if (stopRequested) break;
+                            VacancyItem it = snap[i];
+                            string u = it.SourceUrl ?? "";
+                            if (u.IndexOf("hh.ru", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                u.IndexOf("hh.", StringComparison.OrdinalIgnoreCase) < 0)
+                                continue;
+
+                            SetStatus(string.Format("HH.ru контакты: {0}/{1} — {2}", i + 1, snap.Count, it.Title));
+                            HhContactScraper.Enrich(eng, it, showBr, Log);
+
+                            int rowIdx = i;
+                            this.Invoke((Action)(() =>
+                            {
+                                if (rowIdx < hhGrid.Rows.Count)
+                                {
+                                    DataGridViewRow r = hhGrid.Rows[rowIdx];
+                                    r.Cells["Person"].Value = it.ContactPerson ?? "";
+                                    r.Cells["Phone"].Value = it.Phone ?? "";
+                                    r.Cells["Email"].Value = it.Email ?? "";
+                                }
+                            }));
+
+                            if (!string.IsNullOrWhiteSpace(it.ContactPerson) ||
+                                !string.IsNullOrWhiteSpace(it.Phone) ||
+                                !string.IsNullOrWhiteSpace(it.Email))
+                            {
+                                updated++;
+                                Log(string.Format("✓ [HH #{0}] {1} | {2} | {3}", i + 1, it.ContactPerson, it.Phone, it.Email));
+                            }
+                        }
+
+                        string hhPath = Path.Combine(
+                            Path.GetDirectoryName(outPath),
+                            Path.GetFileNameWithoutExtension(outPath) + "_hh.xlsx");
+                        XlsxExporter.Save(snap, hhPath, "HH.ru");
+                        Log(string.Format("Поиск контактов HH.ru завершён. Найдено: {0}/{1}. Файл: {2}", updated, snap.Count, hhPath));
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("Ошибка поиска контактов HH.ru: " + ex.Message);
+                    }
+                    finally
+                    {
+                        this.Invoke((Action)(() =>
+                        {
+                            btnHhFindContacts.Enabled = true;
+                            btnStart.Enabled = true;
+                            btnTest10.Enabled = true;
+                            btnStop.Enabled = false;
+                            SetStatus("Готово (HH.ru контакты).");
+                        }));
+                    }
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         private void OnOpenBrowserClicked(object sender, EventArgs e)
