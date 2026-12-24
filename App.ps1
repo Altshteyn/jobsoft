@@ -2083,10 +2083,7 @@ namespace TwoGisVacancyParser
 
                 Label lbl = new Label
                 {
-                    Text = "Для просмотра скрытых телефонов, ФИО и email на HH.ru
-войдите в свой аккаунт в профиле браузера парсера.
-
-После входа закройте окно браузера — сессия сохранится.",
+                    Text = "Для просмотра скрытых телефонов, ФИО и email на HH.ru" + Environment.NewLine + "войдите в свой аккаунт в профиле браузера парсера." + Environment.NewLine + Environment.NewLine + "После входа закройте окно браузера — сессия сохранится.",
                     Left = 18,
                     Top = 18,
                     Width = 420,
