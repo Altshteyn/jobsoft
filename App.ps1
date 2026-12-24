@@ -35,9 +35,15 @@ namespace TwoGisVacancyParser
         public string Email { get; set; }
         public string SourceUrl { get; set; }
         public string ParsedAt { get; set; }
-        public int CardIndex { get; set; } = -1;
-        public int FrameContextId { get; set; } = -1;
+        public int CardIndex { get; set; }
+        public int FrameContextId { get; set; }
         public bool IsHhCandidate { get; set; }
+
+        public VacancyItem()
+        {
+            CardIndex = -1;
+            FrameContextId = -1;
+        }
     }
 
     public class RunOptions
