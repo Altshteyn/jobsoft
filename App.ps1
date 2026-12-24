@@ -65,7 +65,7 @@ namespace TwoGisVacancyParser
     public static class TextUtil
     {
         public static readonly Regex PhoneRegex = new Regex(
-            @"(?:\+7|8)[\s\-\(\)\u00A0]*\d{3,4}[\s\-\(\)\u00A0]*\d{2,3}[\s\-\u00A0]*\d{2}[\s\-\u00A0]*\d{2}",
+            @"(?<!\d)(?:\+7|8)[\s\-\(\)\u00A0]*\d{3}[\s\-\(\)\u00A0]*\d{3}[\s\-\(\)\u00A0]*\d{2}[\s\-\(\)\u00A0]*\d{2}(?!\d)",
             RegexOptions.Compiled);
 
         public static readonly Regex TelHrefRegex = new Regex(
@@ -132,11 +132,11 @@ namespace TwoGisVacancyParser
         }
 
         public static readonly Regex EmailRegex = new Regex(
-            @"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+",
+            @"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}",
             RegexOptions.Compiled);
 
         public static readonly Regex MailtoRegex = new Regex(
-            @"mailto:([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)",
+            @"mailto:([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,})",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         public static bool IsGarbageEmail(string em)
@@ -1220,11 +1220,11 @@ namespace TwoGisVacancyParser
                         item.ContactPerson = TextUtil.Clean(mFio.Groups[1].Value);
                 }
 
-                List<string> phones = TextUtil.ExtractAllPhones(tels + " " + bodyTxt + " " + bodyHtml);
+                List<string> phones = TextUtil.ExtractAllPhones(tels + " " + bodyTxt);
                 if (phones.Count > 0)
                     item.Phone = string.Join(", ", phones.ToArray());
 
-                string emails = TextUtil.ExtractEmails(mails + " " + bodyTxt + " " + bodyHtml);
+                string emails = TextUtil.ExtractEmails(mails + " " + bodyTxt);
                 if (!string.IsNullOrEmpty(emails))
                     item.Email = emails;
             }
@@ -1534,9 +1534,44 @@ namespace TwoGisVacancyParser
                 if (newOnThisScroll == 0)
                 {
                     emptyScrolls++;
-                    if (emptyScrolls >= 10)
+                    // Пробуем нажать кнопку догрузки, если она есть
+                    tab.EvalJs(@"
+(function(){
+  var re = /(показать\s+ещ[её]|загрузить\s+ещ[её]|ещ[её]\s+ваканс)/i;
+  var els = document.querySelectorAll('button, a, [role=""button""]');
+  for (var i = 0; i < els.length; i++) {
+    var t = (els[i].innerText || els[i].textContent || '').replace(/\s+/g, ' ').trim();
+    if (t && t.length <= 40 && re.test(t)) {
+      try { els[i].scrollIntoView({block:'center'}); els[i].click(); } catch(e) {}
+    }
+  }
+})()", ctxId);
+                    // Bounce scroll: на 3-й, 8-й и 16-й пустой попытке слегка откатываемся вверх, чтобы спровоцировать подгрузку
+                    if (emptyScrolls == 3 || emptyScrolls == 8 || emptyScrolls == 16)
                     {
-                        log("Новых карточек больше не подгружается — завершаю прокрутку.");
+                        log(string.Format("Bounce-откат и пауза (попытка {0}/25) — будим ленивую подгрузку...", emptyScrolls));
+                        tab.EvalJs(@"
+(function(){
+  var arr = window.__dg_cards || [];
+  var ref = arr.length > 0 ? arr[arr.length - 1] : null;
+  if (ref) {
+    var sc = ref.parentElement;
+    while (sc && sc !== document.body) {
+      if (sc.scrollHeight > sc.clientHeight + 50) {
+        sc.scrollTop = Math.max(0, sc.scrollTop - 450);
+        return 'BOUNCE_SC';
+      }
+      sc = sc.parentElement;
+    }
+  }
+  window.scrollBy(0, -450);
+  return 'BOUNCE_WIN';
+})()", ctxId);
+                        Thread.Sleep(1400);
+                    }
+                    if (emptyScrolls >= 25)
+                    {
+                        log("Новых карточек больше не подгружается после 25 попыток — завершаю прокрутку.");
                         break;
                     }
                 }
@@ -1544,6 +1579,21 @@ namespace TwoGisVacancyParser
                 {
                     emptyScrolls = 0;
                 }
+
+                // Запоминаем количество карточек и высоту контейнера до скролла
+                string beforeMetrics = tab.EvalJs(@"
+(function(){
+  var arr = window.__dg_cards || [];
+  var h = document.body ? document.body.scrollHeight : 0;
+  if (arr.length > 0) {
+    var sc = arr[arr.length - 1].parentElement;
+    while (sc && sc !== document.body) {
+      if (sc.scrollHeight > sc.clientHeight + 50) { h = sc.scrollHeight; break; }
+      sc = sc.parentElement;
+    }
+  }
+  return arr.length + '|' + h;
+})()", ctxId) ?? "0|0";
 
                 string scrolled = tab.EvalJs(@"
 (function(){
@@ -1565,8 +1615,35 @@ namespace TwoGisVacancyParser
   return 'WIN';
 })()", ctxId);
 
-                log(string.Format("Прокрутка {0}/{1} ({2}) — жду подгрузку карточек...", scrollStep + 1, opts.MaxScrolls, scrolled));
-                Thread.Sleep(1200);
+                log(string.Format("Прокрутка {0}/{1} ({2}) — жду рост списка...", scrollStep + 1, opts.MaxScrolls, scrolled));
+
+                // Динамическое ожидание роста числа карточек или scrollHeight (до ~5 сек)
+                DateTime waitGrowStart = DateTime.Now;
+                bool grew = false;
+                while ((DateTime.Now - waitGrowStart).TotalSeconds < 5.0)
+                {
+                    Thread.Sleep(500);
+                    string afterMetrics = tab.EvalJs(@"
+(function(){
+  var cnt = document.querySelectorAll('a[href*=""vacanc""], button, [role=""button""]').length;
+  var arr = window.__dg_cards || [];
+  var h = document.body ? document.body.scrollHeight : 0;
+  if (arr.length > 0) {
+    var sc = arr[arr.length - 1].parentElement;
+    while (sc && sc !== document.body) {
+      if (sc.scrollHeight > sc.clientHeight + 50) { h = sc.scrollHeight; break; }
+      sc = sc.parentElement;
+    }
+  }
+  return arr.length + '|' + h;
+})()", ctxId) ?? beforeMetrics;
+                    if (afterMetrics != beforeMetrics)
+                    {
+                        grew = true;
+                        break;
+                    }
+                }
+                if (!grew) Thread.Sleep(400);
             }
         }
 
@@ -1694,7 +1771,7 @@ namespace TwoGisVacancyParser
 
         private void BuildUi()
         {
-            this.Text = "2ГИС Вакансии — Парсер v14";
+            this.Text = "2ГИС Вакансии — Парсер v16";
             this.Size = new Size(1220, 780);
             this.MinimumSize = new Size(1000, 660);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1704,7 +1781,7 @@ namespace TwoGisVacancyParser
             Panel topBar = new Panel { Dock = DockStyle.Top, Height = 50, BackColor = Color.FromArgb(22, 101, 52) };
             Label lblBrand = new Label
             {
-                Text = "2ГИС Вакансии — Парсер v14",
+                Text = "2ГИС Вакансии — Парсер v16",
                 Left = 14,
                 Top = 12,
                 Width = 250,
@@ -1774,7 +1851,7 @@ namespace TwoGisVacancyParser
 
             Panel optsPanel = new Panel { Dock = DockStyle.Top, Height = 82, BackColor = Color.White, Padding = new Padding(10, 6, 10, 6) };
             optsPanel.Controls.Add(new Label { Text = "Прокруток:", Left = 12, Top = 14, Width = 75 });
-            numScrolls = new NumericUpDown { Left = 90, Top = 11, Width = 55, Minimum = 1, Maximum = 1000, Value = 100 };
+            numScrolls = new NumericUpDown { Left = 90, Top = 11, Width = 68, Minimum = 1, Maximum = 10000, Value = 1500 };
 
             chkClickCall = new CheckBox { Text = "Нажимать «Позвонить»", Left = 158, Top = 12, Width = 170, Checked = true };
             chkOnlyWithPhone = new CheckBox { Text = "Только с телефоном", Left = 335, Top = 12, Width = 155, Checked = false };
