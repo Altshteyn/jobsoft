@@ -35,6 +35,9 @@ namespace TwoGisVacancyParser
         public string Email { get; set; }
         public string SourceUrl { get; set; }
         public string ParsedAt { get; set; }
+        public int CardIndex { get; set; } = -1;
+        public int FrameContextId { get; set; } = -1;
+        public bool IsHhCandidate { get; set; }
     }
 
     public class RunOptions
@@ -1055,6 +1058,86 @@ namespace TwoGisVacancyParser
 
     public static class HhContactScraper
     {
+        public static string ResolveHhUrlFromTwoGisCard(CdpTab tab, int ctxId, int cardIdx, Action<string> log)
+        {
+            if (tab == null || cardIdx < 0) return "";
+            try
+            {
+                // Перехватываем window.open и клики по ссылкам на hh.ru, чтобы получить реальный URL без открытия лишнего окна
+                tab.EvalJs(@"
+(function(){
+  if (!window.__dg_orig_open) {
+    window.__dg_orig_open = window.open;
+    window.__dg_last_hh_url = '';
+    window.open = function(url, target, features){
+      if (url && /hh\.ru|headhunter/i.test(String(url))) {
+        window.__dg_last_hh_url = String(url);
+        return null;
+      }
+      try { return window.__dg_orig_open.apply(this, arguments); } catch(e) { return null; }
+    };
+  }
+  window.__dg_last_hh_url = '';
+})()", ctxId);
+
+                string clickRes = tab.EvalJs(string.Format(@"
+(function(){{
+  var c = window.__dg_cards && window.__dg_cards[{0}];
+  var b = window.__dg_btns && window.__dg_btns[{0}];
+  var target = null;
+  if (c) {{
+    var links = c.querySelectorAll('a[href]');
+    for (var i = 0; i < links.length; i++) {{
+      var h = links[i].getAttribute('href') || '';
+      if (/hh\.ru|headhunter/i.test(h)) {{ return links[i].href || h; }}
+    }}
+  }}
+  if (b) {{
+    var tag = (b.tagName || '').toLowerCase();
+    if (tag === 'a' && b.href && /hh\.ru|headhunter/i.test(b.href)) return b.href;
+    target = b;
+  }} else if (c) {{
+    target = c.querySelector('a, button, [role=""button""]');
+  }}
+  if (!target) return '';
+  try {{ target.scrollIntoView({{block: 'center'}}); }} catch(e) {{}}
+  try {{ target.click(); }} catch(e) {{}}
+  return '__CLICKED__';
+}})()", cardIdx), ctxId) ?? "";
+
+                if (!string.IsNullOrEmpty(clickRes) && clickRes != "__CLICKED__")
+                    return clickRes.Trim();
+
+                DateTime deadline = DateTime.Now.AddSeconds(2.5);
+                while (DateTime.Now < deadline)
+                {
+                    Thread.Sleep(200);
+                    string captured = tab.EvalJs(@"
+(function(){
+  var u = window.__dg_last_hh_url || '';
+  if (u) return u;
+  var c = window.__dg_cards && window.__dg_cards[" + cardIdx + @"];
+  if (c) {
+    var links = c.querySelectorAll('a[href]');
+    for (var i = 0; i < links.length; i++) {
+      var h = links[i].href || links[i].getAttribute('href') || '';
+      if (/hh\.ru|headhunter/i.test(h)) return h;
+    }
+  }
+  return '';
+})()", ctxId) ?? "";
+                    if (!string.IsNullOrEmpty(captured) && captured.IndexOf("hh", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        tab.PressEscape();
+                        return captured.Trim();
+                    }
+                }
+                tab.PressEscape();
+            }
+            catch { }
+            return "";
+        }
+
         public static void Enrich(BrowserEngine eng, VacancyItem item, bool showBrowser, Action<string> log)
         {
             if (item == null || string.IsNullOrWhiteSpace(item.SourceUrl)) return;
@@ -1374,7 +1457,10 @@ namespace TwoGisVacancyParser
                                 Address = address,
                                 Phone = "",
                                 SourceUrl = !string.IsNullOrEmpty(cardHref) ? cardHref : currentUrl,
-                                ParsedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                                ParsedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                                CardIndex = cardIdx,
+                                FrameContextId = ctxId,
+                                IsHhCandidate = true
                             };
                             hhItem.TitlesList.Add(title);
                             if (!string.IsNullOrWhiteSpace(company)) hhItem.CompaniesList.Add(company);
@@ -1602,7 +1688,7 @@ namespace TwoGisVacancyParser
 
         private void BuildUi()
         {
-            this.Text = "2ГИС Вакансии — Парсер v13";
+            this.Text = "2ГИС Вакансии — Парсер v14";
             this.Size = new Size(1220, 780);
             this.MinimumSize = new Size(1000, 660);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1612,7 +1698,7 @@ namespace TwoGisVacancyParser
             Panel topBar = new Panel { Dock = DockStyle.Top, Height = 50, BackColor = Color.FromArgb(22, 101, 52) };
             Label lblBrand = new Label
             {
-                Text = "2ГИС Вакансии — Парсер v13",
+                Text = "2ГИС Вакансии — Парсер v14",
                 Left = 14,
                 Top = 12,
                 Width = 250,
@@ -2161,10 +2247,28 @@ namespace TwoGisVacancyParser
                                 delegate(VacancyItem item, string key) { CommitItem(item, key, opts.OutputPath, opts.UseHistoryDedup); },
                                 delegate(VacancyItem hhItem, string key)
                                 {
-                                    if (!string.IsNullOrWhiteSpace(hhItem.SourceUrl) &&
-                                        hhItem.SourceUrl.IndexOf("hh.ru", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    bool isDirectHh = !string.IsNullOrWhiteSpace(hhItem.SourceUrl) &&
+                                        (hhItem.SourceUrl.IndexOf("hh.ru", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                         hhItem.SourceUrl.IndexOf("hh.", StringComparison.OrdinalIgnoreCase) >= 0);
+
+                                    if (!isDirectHh && hhItem.IsHhCandidate && hhItem.CardIndex >= 0 && eng.PrimaryTab != null)
+                                    {
+                                        string resolved = HhContactScraper.ResolveHhUrlFromTwoGisCard(
+                                            eng.PrimaryTab, hhItem.FrameContextId, hhItem.CardIndex, Log);
+                                        if (!string.IsNullOrWhiteSpace(resolved))
+                                        {
+                                            hhItem.SourceUrl = resolved;
+                                            isDirectHh = resolved.IndexOf("hh.ru", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                         resolved.IndexOf("hh.", StringComparison.OrdinalIgnoreCase) >= 0;
+                                            Log("↳ Найдена ссылка HH.ru: " + resolved);
+                                        }
+                                    }
+
+                                    if (isDirectHh)
                                     {
                                         HhContactScraper.Enrich(eng, hhItem, opts.ShowBrowser, Log);
+                                        if (string.IsNullOrWhiteSpace(hhItem.Phone) && string.IsNullOrWhiteSpace(hhItem.Email) && string.IsNullOrWhiteSpace(hhItem.ContactPerson))
+                                            Log("ℹ Контакты HH.ru скрыты (возможно, требуется вход в аккаунт HH.ru в профиле браузера).");
                                     }
                                     CommitHhItem(hhItem, key);
                                 },
