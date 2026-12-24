@@ -30,7 +30,9 @@ namespace TwoGisVacancyParser
         public List<string> CompaniesList = new List<string>();
         public string Address { get; set; }
         public List<string> AddressesList = new List<string>();
+        public string ContactPerson { get; set; }
         public string Phone { get; set; }
+        public string Email { get; set; }
         public string SourceUrl { get; set; }
         public string ParsedAt { get; set; }
     }
@@ -118,6 +120,56 @@ namespace TwoGisVacancyParser
                     list.Add(t);
             }
             return list;
+        }
+
+        public static readonly Regex EmailRegex = new Regex(
+            @"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+",
+            RegexOptions.Compiled);
+
+        public static readonly Regex MailtoRegex = new Regex(
+            @"mailto:([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        public static bool IsGarbageEmail(string em)
+        {
+            if (string.IsNullOrWhiteSpace(em)) return true;
+            string low = em.Trim().ToLowerInvariant();
+            if (low.EndsWith(".png") || low.EndsWith(".jpg") || low.EndsWith(".jpeg") ||
+                low.EndsWith(".gif") || low.EndsWith(".svg") || low.EndsWith(".webp") ||
+                low.EndsWith(".css") || low.EndsWith(".js"))
+                return true;
+            if (low.Contains("2gis.ru") || low.Contains("hh.ru") || low.Contains("hhcdn.ru") ||
+                low.Contains("sentry.io") || low.Contains("example.com") || low.Contains("noreply@"))
+                return true;
+            return false;
+        }
+
+        public static string ExtractEmails(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            List<string> list = new List<string>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in MailtoRegex.Matches(text))
+            {
+                string em = m.Groups[1].Value.Trim('.', ',', ';', ':', ' ', '"', ''');
+                if (!IsGarbageEmail(em) && seen.Add(em)) list.Add(em);
+            }
+            foreach (Match m in EmailRegex.Matches(text))
+            {
+                string em = m.Value.Trim('.', ',', ';', ':', ' ', '"', ''');
+                if (!IsGarbageEmail(em) && seen.Add(em)) list.Add(em);
+            }
+            return string.Join(", ", list.ToArray());
+        }
+
+        public static bool IsGarbageContactPerson(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return true;
+            string s = Clean(name);
+            if (s.Length < 2 || s.Length > 90) return true;
+            return Regex.IsMatch(s,
+                @"(показать|контакт|телефон|номер|позвонить|отклик|войти|регистр|2gis|headhunter|hh\.ru|ваканс|зарплат|руб|₽|улиц|проспект|шоссе|переул)",
+                RegexOptions.IgnoreCase);
         }
 
         public static string BuildCardKey(string title, string company, string address)
@@ -208,7 +260,7 @@ namespace TwoGisVacancyParser
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "TwoGisVacancyParser");
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-                return Path.Combine(dir, "saved_cities_v11.txt");
+                return Path.Combine(dir, "saved_cities_v12.txt");
             }
         }
 
@@ -256,6 +308,7 @@ namespace TwoGisVacancyParser
                     Cities.Add(new SavedCity { Name = "Пермь", Url = "https://2gis.ru/perm/vacancies" });
                     Cities.Add(new SavedCity { Name = "Волгоград", Url = "https://2gis.ru/volgograd/vacancies" });
                     Cities.Add(new SavedCity { Name = "Московская область", Url = "https://2gis.ru/moscow_region/vacancies?m=38.362948%2C55.529208%2F7.47" });
+                    Cities.Add(new SavedCity { Name = "Ленинградская область", Url = "https://2gis.ru/spb/vacancies?m=30.315868%2C59.939095%2F7.5" });
                     SaveLocked();
                 }
             }
@@ -486,13 +539,23 @@ namespace TwoGisVacancyParser
         {
             if (File.Exists(path)) File.Delete(path);
 
-            string[] headers = new string[]
-            {
-                "№", "Название должности", "Зарплата",
-                "Название компании", "Адрес", "Телефон",
-                "Ссылка", "Дата сбора"
-            };
-            int[] widths = new int[] { 7, 46, 30, 38, 54, 24, 48, 20 };
+            bool isHhSheet = string.Equals(sheetName, "HH.ru", StringComparison.OrdinalIgnoreCase);
+            string[] headers = isHhSheet
+                ? new string[]
+                {
+                    "№", "Название должности", "Зарплата",
+                    "Название компании", "Адрес", "Контактное лицо",
+                    "Телефон", "Email", "Ссылка", "Дата сбора"
+                }
+                : new string[]
+                {
+                    "№", "Название должности", "Зарплата",
+                    "Название компании", "Адрес", "Телефон",
+                    "Ссылка", "Дата сбора"
+                };
+            int[] widths = isHhSheet
+                ? new int[] { 7, 42, 26, 34, 40, 26, 22, 30, 48, 20 }
+                : new int[] { 7, 46, 30, 38, 54, 24, 48, 20 };
 
             using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.Write))
             using (ZipArchive zip = new ZipArchive(fs, ZipArchiveMode.Create))
@@ -575,16 +638,24 @@ namespace TwoGisVacancyParser
                 {
                     int rowNum = r + 2;
                     VacancyItem it = items[r];
-                    string[] vals = new string[]
-                    {
-                        (r + 1).ToString(), it.Title ?? "", it.Salary ?? "",
-                        it.Company ?? "", it.Address ?? "", it.Phone ?? "",
-                        it.SourceUrl ?? "", it.ParsedAt ?? ""
-                    };
+                    string[] vals = isHhSheet
+                        ? new string[]
+                        {
+                            (r + 1).ToString(), it.Title ?? "", it.Salary ?? "",
+                            it.Company ?? "", it.Address ?? "", it.ContactPerson ?? "",
+                            it.Phone ?? "", it.Email ?? "", it.SourceUrl ?? "", it.ParsedAt ?? ""
+                        }
+                        : new string[]
+                        {
+                            (r + 1).ToString(), it.Title ?? "", it.Salary ?? "",
+                            it.Company ?? "", it.Address ?? "", it.Phone ?? "",
+                            it.SourceUrl ?? "", it.ParsedAt ?? ""
+                        };
                     sb.AppendFormat(@"<row r=""{0}"" ht=""22"" customHeight=""1"">", rowNum);
                     for (int c = 0; c < vals.Length; c++)
                     {
-                        int style = (c == 6) ? 2 : 0;
+                        int linkCol = isHhSheet ? 8 : 6;
+                        int style = (c == linkCol) ? 2 : 0;
                         sb.AppendFormat(@"<c r=""{0}{1}"" s=""{2}"" t=""inlineStr""><is><t>{3}</t></is></c>",
                             ColLetter(c + 1), rowNum, style, XmlEscape(vals[c]));
                     }
@@ -916,6 +987,32 @@ namespace TwoGisVacancyParser
             return true;
         }
 
+        public CdpTab CreateTab()
+        {
+            foreach (string method in new string[] { "PUT", "GET" })
+            {
+                try
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create(string.Format("http://127.0.0.1:{0}/json/new?about:blank", port));
+                    req.Method = method;
+                    req.ContentLength = 0;
+                    req.Timeout = 3000;
+                    using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                    using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        Match m = Regex.Match(sr.ReadToEnd(), @"""webSocketDebuggerUrl""\s*:\s*""([^""]+)""");
+                        if (m.Success)
+                        {
+                            CdpTab t = new CdpTab();
+                            if (t.Connect(m.Groups[1].Value)) return t;
+                        }
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
         private static string WaitForWs(int p, double sec)
         {
             DateTime start = DateTime.Now;
@@ -954,6 +1051,103 @@ namespace TwoGisVacancyParser
         }
 
         public void Dispose() { Stop(); }
+    }
+
+    public static class HhContactScraper
+    {
+        public static void Enrich(BrowserEngine eng, VacancyItem item, bool showBrowser, Action<string> log)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.SourceUrl)) return;
+            string url = item.SourceUrl.Trim();
+            if (url.IndexOf("hh.ru", StringComparison.OrdinalIgnoreCase) < 0 &&
+                url.IndexOf("hh.", StringComparison.OrdinalIgnoreCase) < 0)
+                return;
+
+            CdpTab tab = null;
+            try
+            {
+                tab = eng.CreateTab();
+                if (tab == null) return;
+
+                tab.Navigate(url);
+                Thread.Sleep(1800);
+
+                string clickJs = @"
+(function(){
+  var clicked = false;
+  var re = /(показать\s+(контакты|телефон|номер)|контактные\s+данные|позвонить)/i;
+  var els = document.querySelectorAll('button, a, [role=""button""]');
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    if (el.offsetWidth === 0 && el.offsetHeight === 0) continue;
+    var t = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (t && t.length <= 50 && re.test(t)) {
+      try { el.scrollIntoView({block: 'center'}); } catch(e) {}
+      try { el.click(); clicked = true; } catch(e) {}
+    }
+  }
+  return clicked ? '1' : '0';
+})()";
+                string didClick = tab.EvalJs(clickJs, 0);
+                if (didClick == "1") Thread.Sleep(1200);
+
+                string raw = tab.EvalJs(@"
+(function(){
+  var fio = '';
+  var sels = [
+    '[data-qa=""vacancy-contacts__fio""]',
+    '[data-qa=""bloko-header-2""]',
+    '[class*=""contact""] [class*=""name""]',
+    '[class*=""Contact""] [class*=""fio""]'
+  ];
+  for (var i = 0; i < sels.length; i++) {
+    var el = document.querySelector(sels[i]);
+    if (el) {
+      var t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+      if (t && t.length >= 2 && t.length <= 80) { fio = t; break; }
+    }
+  }
+  var tels = Array.from(document.querySelectorAll('a[href^=""tel:""]')).map(function(a){ return a.getAttribute('href') + ' ' + (a.innerText || ''); }).join(' ');
+  var mails = Array.from(document.querySelectorAll('a[href^=""mailto:""]')).map(function(a){ return a.getAttribute('href') + ' ' + (a.innerText || ''); }).join(' ');
+  var bodyTxt = document.body ? (document.body.innerText || '') : '';
+  var bodyHtml = document.documentElement ? (document.documentElement.outerHTML || '').substring(0, 120000) : '';
+  return fio + '|||S|||' + tels + '|||S|||' + mails + '|||S|||' + bodyTxt + '|||S|||' + bodyHtml;
+})()", 0) ?? "";
+
+                string[] parts = raw.Split(new string[] { "|||S|||" }, StringSplitOptions.None);
+                string fio = parts.Length > 0 ? TextUtil.Clean(parts[0]) : "";
+                string tels = parts.Length > 1 ? parts[1] : "";
+                string mails = parts.Length > 2 ? parts[2] : "";
+                string bodyTxt = parts.Length > 3 ? parts[3] : "";
+                string bodyHtml = parts.Length > 4 ? parts[4] : "";
+
+                if (!string.IsNullOrEmpty(fio) && !TextUtil.IsGarbageContactPerson(fio))
+                    item.ContactPerson = fio;
+
+                if (string.IsNullOrWhiteSpace(item.ContactPerson))
+                {
+                    Match mFio = Regex.Match(bodyTxt, @"Контактн[аяоые]+\s+лиц[ао]\s*:?\s*([А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+)?)", RegexOptions.IgnoreCase);
+                    if (mFio.Success && !TextUtil.IsGarbageContactPerson(mFio.Groups[1].Value))
+                        item.ContactPerson = TextUtil.Clean(mFio.Groups[1].Value);
+                }
+
+                List<string> phones = TextUtil.ExtractAllPhones(tels + " " + bodyTxt + " " + bodyHtml);
+                if (phones.Count > 0)
+                    item.Phone = string.Join(", ", phones.ToArray());
+
+                string emails = TextUtil.ExtractEmails(mails + " " + bodyTxt + " " + bodyHtml);
+                if (!string.IsNullOrEmpty(emails))
+                    item.Email = emails;
+            }
+            catch { }
+            finally
+            {
+                if (tab != null)
+                {
+                    try { tab.Dispose(); } catch { }
+                }
+            }
+        }
     }
 
     public static class TwoGisListScraper
@@ -1408,7 +1602,7 @@ namespace TwoGisVacancyParser
 
         private void BuildUi()
         {
-            this.Text = "2ГИС Вакансии — Парсер v11";
+            this.Text = "2ГИС Вакансии — Парсер v13";
             this.Size = new Size(1220, 780);
             this.MinimumSize = new Size(1000, 660);
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1418,7 +1612,7 @@ namespace TwoGisVacancyParser
             Panel topBar = new Panel { Dock = DockStyle.Top, Height = 50, BackColor = Color.FromArgb(22, 101, 52) };
             Label lblBrand = new Label
             {
-                Text = "2ГИС Вакансии — Парсер v11",
+                Text = "2ГИС Вакансии — Парсер v13",
                 Left = 14,
                 Top = 12,
                 Width = 250,
@@ -1605,7 +1799,9 @@ namespace TwoGisVacancyParser
             hhGrid.Columns.Add("Salary", "Зарплата");
             hhGrid.Columns.Add("Company", "Название компании");
             hhGrid.Columns.Add("Address", "Адрес");
-            hhGrid.Columns.Add("Phone", "Телефон/Контакты");
+            hhGrid.Columns.Add("Person", "Контактное лицо");
+            hhGrid.Columns.Add("Phone", "Телефон");
+            hhGrid.Columns.Add("Email", "Email");
             hhGrid.Columns.Add("Url", "Ссылка");
             hhGrid.Columns.Add("Parsed", "Дата сбора");
             hhGrid.Columns["Num"].Width = 45;
@@ -1613,7 +1809,9 @@ namespace TwoGisVacancyParser
             hhGrid.Columns["Salary"].Width = 200;
             hhGrid.Columns["Company"].Width = 240;
             hhGrid.Columns["Address"].Width = 300;
-            hhGrid.Columns["Phone"].Width = 155;
+            hhGrid.Columns["Person"].Width = 170;
+            hhGrid.Columns["Phone"].Width = 150;
+            hhGrid.Columns["Email"].Width = 190;
             hhGrid.Columns["Url"].Width = 220;
             hhGrid.Columns["Parsed"].Width = 135;
 
@@ -1867,7 +2065,7 @@ namespace TwoGisVacancyParser
                 hhItems.Add(item);
                 int rowIdx = hhGrid.Rows.Add(
                     hhItems.Count.ToString(), item.Title, item.Salary,
-                    item.Company, item.Address, item.Phone, item.SourceUrl, item.ParsedAt);
+                    item.Company, item.Address, item.ContactPerson, item.Phone, item.Email, item.SourceUrl, item.ParsedAt);
                 if (rowIdx >= 0) hhGrid.FirstDisplayedScrollingRowIndex = rowIdx;
             }
             if (resultsTabs != null && resultsTabs.TabPages.Count > 1)
@@ -1961,7 +2159,15 @@ namespace TwoGisVacancyParser
                                 city.Url,
                                 city.Name,
                                 delegate(VacancyItem item, string key) { CommitItem(item, key, opts.OutputPath, opts.UseHistoryDedup); },
-                                delegate(VacancyItem hhItem, string key) { CommitHhItem(hhItem, key); },
+                                delegate(VacancyItem hhItem, string key)
+                                {
+                                    if (!string.IsNullOrWhiteSpace(hhItem.SourceUrl) &&
+                                        hhItem.SourceUrl.IndexOf("hh.ru", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    {
+                                        HhContactScraper.Enrich(eng, hhItem, opts.ShowBrowser, Log);
+                                    }
+                                    CommitHhItem(hhItem, key);
+                                },
                                 Log,
                                 SetStatus,
                                 delegate { return stopRequested; });
